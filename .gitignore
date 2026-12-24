@@ -1,0 +1,7 @@
+﻿__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+output/*.db
+output/*.db-journal
+.DS_Store
