@@ -1,0 +1,19 @@
+{
+  "run_id": "run-782801f53fa7",
+  "total_records": 2500,
+  "average_cycle_time": 57.8231,
+  "total_defects": 383,
+  "production_count_by_machine": {
+    "MC-001": 312,
+    "MC-002": 313,
+    "MC-003": 313,
+    "MC-004": 313,
+    "MC-005": 310,
+    "MC-006": 312,
+    "MC-007": 312,
+    "MC-008": 313,
+    "UNKNOWN": 2
+  },
+  "error_records": 184,
+  "error_rate_pct": 7.36
+}
