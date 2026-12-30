@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 import os
 from pathlib import Path
 import shutil
@@ -5,6 +6,8 @@ import tempfile
 from typing import Any
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 
 from src.analytics import compute_run_metrics
 from src.db import get_connection
@@ -13,10 +16,28 @@ from src.main import ingest_csv
 DEFAULT_DB = Path(os.getenv("APP_DB_PATH", "output/app.db"))
 DEFAULT_OUTPUT_JSON = Path(os.getenv("APP_OUTPUT_JSON", "output/results.json"))
 
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    # En hosting con disco efímero la base se reconstruye en cada arranque.
+    seed = os.getenv("SEED_CSV")
+    if seed:
+        ingest_csv(Path(seed), DEFAULT_DB, DEFAULT_OUTPUT_JSON)
+    yield
+
+
 app = FastAPI(
     title="Manufacturing Data Intelligence API",
     version="0.2.0",
+    lifespan=lifespan,
 )
+# Solo lectura desde el navegador: la página pública consume los GET.
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET"])
+
+
+@app.get("/", include_in_schema=False)
+def root() -> RedirectResponse:
+    return RedirectResponse("/docs")
 
 
 @app.get("/health")
@@ -45,9 +66,25 @@ def get_latest_run() -> dict[str, Any]:
         ).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="No ingestion runs found")
-        return dict(row)
+        run = dict(row)
+        run["source_file"] = Path(run["source_file"]).name
+        return run
     finally:
         conn.close()
+
+
+@app.get("/metrics")
+def get_metrics(run_id: str | None = Query(default=None)) -> dict[str, Any]:
+    if run_id is None:
+        run_id = get_latest_run()["run_id"]
+    conn = get_connection(DEFAULT_DB)
+    try:
+        metrics = compute_run_metrics(conn, run_id)
+    finally:
+        conn.close()
+    if metrics["total_records"] == 0:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return metrics
 
 
 @app.get("/records")
@@ -108,19 +145,12 @@ def list_records(
         }
     finally:
         conn.close()
-        
-@app.get("/metrics")
-def get_metrics(run_id: str | None = None) -> dict[str, Any]:
-    if run_id is None:
-        run_id = get_latest_run()["run_id"]
-    conn = get_connection(DEFAULT_DB)
-    try:
-        return compute_run_metrics(conn, run_id)
-    finally:
-        conn.close()
+
 
 @app.post("/ingest")
 async def post_ingest(file: UploadFile = File(...)) -> dict[str, Any]:
+    if os.getenv("ENABLE_INGEST", "1") == "0":
+        raise HTTPException(status_code=403, detail="Ingest is disabled on this deployment")
     if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(status_code=400, detail="Only .csv files are supported")
 

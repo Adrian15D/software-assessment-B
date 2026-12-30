@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manufacturing Data Intelligence</title>
+<style>
+body{margin:0;background:#f5f5f7;color:#1d1d1f;font:17px/1.47 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif}
+main{max-width:720px;margin:auto;padding:72px 20px;text-align:center}
+h1{font-size:40px;line-height:1.1;letter-spacing:-.02em;margin:0 0 8px}
+p,.label{color:#6e6e73}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:40px}
+.card{background:#fff;border-radius:18px;padding:24px}
+.value{display:block;font-size:44px;font-weight:600;letter-spacing:-.02em}
+.wide{grid-column:1/-1;text-align:left}
+.wide div{display:flex;justify-content:space-between;padding:10px 0;border-top:1px solid #e8e8ed}
+footer{margin-top:40px;font-size:14px}
+a{color:#06c;text-decoration:none;margin:0 8px}
+@media(max-width:520px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Manufacturing Data Intelligence</h1>
+  <p id="status" role="status">Cargando métricas… puede tardar un minuto.</p>
+  <div class="grid" id="metrics" hidden>
+    <div class="card"><span class="label">Registros</span><span class="value" id="total"></span></div>
+    <div class="card"><span class="label">Ciclo promedio</span><span class="value" id="cycle"></span></div>
+    <div class="card"><span class="label">Defectos</span><span class="value" id="defects"></span></div>
+    <div class="card"><span class="label">Registros con error</span><span class="value" id="rate"></span></div>
+    <div class="card wide" id="machines"><p class="label">Producción por máquina</p></div>
+  </div>
+  <footer><a href="https://github.com/Adrian15D/software-assessment-B">Código</a><a id="docs" href="#">API</a></footer>
+</main>
+<script>
+// Si Render asigna otra URL a la API, cámbiala aquí.
+const API = ["localhost", "127.0.0.1"].includes(location.hostname)
+  ? "http://127.0.0.1:8000"
+  : "https://mdi-api-adrian15d.onrender.com";
+const $ = id => document.getElementById(id);
+$("docs").href = API + "/docs";
+
+fetch(API + "/metrics")
+  .then(res => { if (!res.ok) throw new Error(res.status); return res.json(); })
+  .then(m => {
+    $("total").textContent = m.total_records.toLocaleString("es-MX");
+    $("cycle").textContent = m.average_cycle_time?.toFixed(2) ?? "—";
+    $("defects").textContent = m.total_defects;
+    $("rate").textContent = m.error_rate_pct + "%";
+    for (const [name, count] of Object.entries(m.production_count_by_machine)) {
+      const row = document.createElement("div");
+      for (const text of [name, count]) {
+        const cell = document.createElement("span");
+        cell.textContent = text;
+        row.append(cell);
+      }
+      $("machines").append(row);
+    }
+    $("metrics").hidden = false;
+    $("status").textContent = "Datos en vivo desde la API";
+  })
+  .catch(() => { $("status").textContent = "No se pudo conectar con la API. Recarga en un minuto."; });
+</script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: mdi-api-adrian15d
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn src.api:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: ENABLE_INGEST
+        value: "0"
+      - key: SEED_CSV
+        value: data/SampleData1.csv
+
+  - type: web
+    name: mdi-page-adrian15d
+    runtime: static
+    buildCommand: echo "static site"
+    staticPublishPath: ./web
