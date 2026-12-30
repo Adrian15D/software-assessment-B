@@ -132,4 +132,5 @@ python -m pytest -v
 
 ## AI tools used and what you used each one for
 
-- **Asistente de IA (claude):** apoyo en el diseño de la estructura modular, redacción de borradores de pruebas (`pytest`), revisión de errores de ejecución (por ejemplo, `python-multipart` en FastAPI). Toda la lógica, resultados y pruebas fueron revisados y verificados en local antes de publicarse.
+- **Asistente de IA (gemini):** apoyo en el diseño de la estructura modular, redacción de borradores de pruebas (`pytest`), revisión de errores de ejecución (por ejemplo, `python-multipart` en FastAPI). Toda la lógica, resultados y pruebas fueron revisados y verificados en local antes de publicarse.
+- **Asistente de IA (claude):** despliegue de la pagina y documentacion adicional.
