@@ -1,6 +1,11 @@
+"""Paso 2: la base de datos SQLite (un solo archivo)."""
 import sqlite3
 from pathlib import Path
 
+# Tres tablas:
+#   ingestion_runs -> un resumen por cada archivo cargado
+#   raw_records    -> las filas originales, sin tocar (para auditar)
+#   clean_records  -> las filas ya limpias, con sus errores
 SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
 
@@ -38,14 +43,17 @@ CREATE TABLE IF NOT EXISTS clean_records (
     error_reasons_json TEXT NOT NULL
 );
 
+-- Los índices hacen más rápidas las búsquedas por máquina y por error.
 CREATE INDEX IF NOT EXISTS idx_clean_run_machine ON clean_records(run_id, machine_id);
 CREATE INDEX IF NOT EXISTS idx_clean_run_error ON clean_records(run_id, has_error);
 """
 
+
 def get_connection(db_path: str | Path) -> sqlite3.Connection:
+    """Abre la base y crea las tablas si todavía no existen."""
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
-    conn.row_factory = sqlite3.Row
+    conn.row_factory = sqlite3.Row  # Permite leer así: fila["machine_id"]
     conn.executescript(SCHEMA_SQL)
     return conn

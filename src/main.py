@@ -1,114 +1,131 @@
+"""Programa principal: leer el CSV, limpiarlo, guardarlo y calcular métricas."""
 import argparse
 import csv
 from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+import sqlite3
 
-from src.analytics import compute_run_metrics, write_results_json
+from src.analytics import calculate_metrics, compute_run_metrics, write_results_json
 from src.db import get_connection
 from src.processing import validate_and_clean_row
 
+
 def file_sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
+    """Huella del archivo: el mismo contenido siempre da la misma huella."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
-def ingest_csv(csv_path: Path, db_path: Path, output_json: Path) -> dict:
-    digest = file_sha256(csv_path)
-    run_id = f"run-{digest[:12]}"
-    created_at = datetime.now(timezone.utc).isoformat()
 
-    conn = get_connection(db_path)
-    with conn:
-        existing = conn.execute(
-            "SELECT run_id FROM ingestion_runs WHERE run_id = ?", (run_id,)
-        ).fetchone()
-        if existing:
-            metrics = compute_run_metrics(conn, run_id)
-            write_results_json(metrics, output_json)
-            return metrics
+def read_csv(path: Path) -> list[dict]:
+    """Devuelve una lista con un diccionario por cada fila."""
+    with path.open("r", encoding="utf-8", newline="") as file:
+        return list(csv.DictReader(file))
 
-        with csv_path.open("r", encoding="utf-8", newline="") as f:
-            reader = csv.DictReader(f)
-            raw_rows = list(reader)
 
-        cleaned_rows = [
-            validate_and_clean_row(row, idx)
-            for idx, row in enumerate(raw_rows, start=1)
-        ]
+def run_exists(conn: sqlite3.Connection, run_id: str) -> bool:
+    row = conn.execute(
+        "SELECT run_id FROM ingestion_runs WHERE run_id = ?", (run_id,)
+    ).fetchone()
+    return row is not None
 
-        total_records = len(cleaned_rows)
-        error_records = sum(r["has_error"] for r in cleaned_rows)
-        error_rate_pct = round((error_records / total_records) * 100.0, 4) if total_records else 0.0
-        cycle_times = [r["cycle_time"] for r in cleaned_rows if r["cycle_time"] is not None]
-        avg_cycle_time = round(sum(cycle_times) / len(cycle_times), 4) if cycle_times else None
-        total_defects = sum(
-            r["defect_count"] for r in cleaned_rows
-            if r["defect_count"] is not None and r["defect_count"] >= 0
-        )
 
+def save_run(
+    conn: sqlite3.Connection,
+    run_id: str,
+    csv_path: Path,
+    digest: str,
+    raw_rows: list[dict],
+    clean_rows: list[dict],
+) -> None:
+    """Guarda en las tres tablas: resumen, filas originales y filas limpias."""
+    summary = calculate_metrics(clean_rows)
+    conn.execute(
+        """
+        INSERT INTO ingestion_runs (
+            run_id, source_file, file_sha256, created_at,
+            total_records, error_records, error_rate_pct,
+            avg_cycle_time, total_defects
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            run_id,
+            str(csv_path),
+            digest,
+            datetime.now(timezone.utc).isoformat(),
+            summary["total_records"],
+            summary["error_records"],
+            summary["error_rate_pct"],
+            summary["average_cycle_time"],
+            summary["total_defects"],
+        ),
+    )
+
+    for row_number, row in enumerate(raw_rows, start=1):
         conn.execute(
-            """
-            INSERT INTO ingestion_runs (
-                run_id, source_file, file_sha256, created_at,
-                total_records, error_records, error_rate_pct,
-                avg_cycle_time, total_defects
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                run_id, str(csv_path), digest, created_at,
-                total_records, error_records, error_rate_pct,
-                avg_cycle_time, total_defects,
-            ),
-        )
-
-        conn.executemany(
             "INSERT INTO raw_records (run_id, row_number, payload_json) VALUES (?, ?, ?)",
-            [
-                (run_id, idx, json.dumps(row, ensure_ascii=False))
-                for idx, row in enumerate(raw_rows, start=1)
-            ],
+            (run_id, row_number, json.dumps(row, ensure_ascii=False)),
         )
 
-        conn.executemany(
+    for row in clean_rows:
+        conn.execute(
             """
             INSERT INTO clean_records (
                 run_id, row_number, timestamp_raw, machine_id, product_id,
                 cycle_time, production_status, defect_count, temperature,
                 has_error, error_reasons_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (
+                :run_id, :row_number, :timestamp_raw, :machine_id, :product_id,
+                :cycle_time, :production_status, :defect_count, :temperature,
+                :has_error, :error_reasons_json
+            )
             """,
-            [
-                (
-                    run_id, r["row_number"], r["timestamp_raw"], r["machine_id"],
-                    r["product_id"], r["cycle_time"], r["production_status"],
-                    r["defect_count"], r["temperature"], r["has_error"],
-                    r["error_reasons_json"],
-                )
-                for r in cleaned_rows
-            ],
+            {"run_id": run_id, **row},
         )
 
-        metrics = compute_run_metrics(conn, run_id)
-        write_results_json(metrics, output_json)
-        return metrics
+
+def ingest_csv(csv_path: Path, db_path: Path, output_json: Path) -> dict:
+    """Todo el proceso, paso a paso. Devuelve las métricas."""
+    # 1. Identificar el archivo por su contenido.
+    digest = file_sha256(csv_path)
+    run_id = f"run-{digest[:12]}"
+
+    conn = get_connection(db_path)
+    try:
+        # "with conn" guarda todo junto; si algo falla, no guarda nada.
+        with conn:
+            # 2. Si el archivo ya se había cargado, no se duplica.
+            if not run_exists(conn, run_id):
+                # 3. Leer, limpiar y guardar.
+                raw_rows = read_csv(csv_path)
+                clean_rows = []
+                for row_number, row in enumerate(raw_rows, start=1):
+                    clean_rows.append(validate_and_clean_row(row, row_number))
+                save_run(conn, run_id, csv_path, digest, raw_rows, clean_rows)
+
+            # 4. Calcular las métricas y escribir el JSON.
+            metrics = compute_run_metrics(conn, run_id)
+            write_results_json(metrics, output_json)
+    finally:
+        conn.close()
+
+    return metrics
+
 
 def main() -> None:
+    """Permite ejecutar: python -m src.main ingest --input archivo.csv"""
     parser = argparse.ArgumentParser(description="Manufacturing Data Intelligence CLI")
-    sub = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(dest="command", required=True)
 
-    ingest_cmd = sub.add_parser("ingest", help="Ingest CSV into SQLite and compute metrics")
-    ingest_cmd.add_argument("--input", required=True, type=Path)
-    ingest_cmd.add_argument("--db", default=Path("output/app.db"), type=Path)
-    ingest_cmd.add_argument("--output", default=Path("output/results.json"), type=Path)
+    ingest = commands.add_parser("ingest", help="Ingest CSV into SQLite and compute metrics")
+    ingest.add_argument("--input", required=True, type=Path)
+    ingest.add_argument("--db", default=Path("output/app.db"), type=Path)
+    ingest.add_argument("--output", default=Path("output/results.json"), type=Path)
 
     args = parser.parse_args()
-    if args.command == "ingest":
-        metrics = ingest_csv(args.input, args.db, args.output)
-        print(json.dumps(metrics, indent=2, ensure_ascii=False))
+    metrics = ingest_csv(args.input, args.db, args.output)
+    print(json.dumps(metrics, indent=2, ensure_ascii=False))
+
 
 if __name__ == "__main__":
     main()
