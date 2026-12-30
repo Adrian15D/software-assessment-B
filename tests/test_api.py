@@ -1,148 +1,64 @@
-import os
 from pathlib import Path
-import shutil
-import tempfile
-from typing import Any
+from fastapi.testclient import TestClient
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
-
-from src.analytics import compute_run_metrics
-from src.db import get_connection
-from src.main import ingest_csv
-
-DEFAULT_DB = Path(os.getenv("APP_DB_PATH", "output/app.db"))
-DEFAULT_OUTPUT_JSON = Path(os.getenv("APP_OUTPUT_JSON", "output/results.json"))
-
-app = FastAPI(
-    title="Manufacturing Data Intelligence API",
-    version="0.2.0",
-)
+import src.api as api_module
 
 
-@app.get("/health")
-def health() -> dict[str, str]:
-    conn = get_connection(DEFAULT_DB)
-    try:
-        conn.execute("SELECT 1").fetchone()
-    finally:
-        conn.close()
-    return {"status": "ok", "db": str(DEFAULT_DB)}
+def _setup_temp_db(monkeypatch, tmp_path: Path) -> Path:
+    db_path = tmp_path / "test_api.db"
+    out_json = tmp_path / "results.json"
+    monkeypatch.setattr(api_module, "DEFAULT_DB", db_path)
+    monkeypatch.setattr(api_module, "DEFAULT_OUTPUT_JSON", out_json)
+    return db_path
 
 
-@app.get("/runs/latest")
-def get_latest_run() -> dict[str, Any]:
-    conn = get_connection(DEFAULT_DB)
-    try:
-        row = conn.execute(
-            """
-            SELECT run_id, source_file, file_sha256, created_at,
-                   total_records, error_records, error_rate_pct,
-                   avg_cycle_time, total_defects
-            FROM ingestion_runs
-            ORDER BY created_at DESC
-            LIMIT 1
-            """
-        ).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail="No ingestion runs found")
-        return dict(row)
-    finally:
-        conn.close()
+def test_health_and_empty_latest_run(monkeypatch, tmp_path: Path):
+    _setup_temp_db(monkeypatch, tmp_path)
+    client = TestClient(api_module.app)
+
+    health = client.get("/health")
+    assert health.status_code == 200
+    assert health.json()["status"] == "ok"
+
+    latest = client.get("/runs/latest")
+    assert latest.status_code == 404
 
 
-@app.get("/metrics")
-def get_metrics(run_id: str | None = Query(default=None)) -> dict[str, Any]:
-    if run_id is None:
-        run_id = get_latest_run()["run_id"]
-    conn = get_connection(DEFAULT_DB)
-    try:
-        metrics = compute_run_metrics(conn, run_id)
-    finally:
-        conn.close()
-    if metrics["total_records"] == 0:
-        raise HTTPException(status_code=404, detail="Run not found")
-    return metrics
+def test_ingest_endpoint_idempotent_and_query_records(monkeypatch, tmp_path: Path):
+    _setup_temp_db(monkeypatch, tmp_path)
+    client = TestClient(api_module.app)
+
+    csv_content = (
+        "Timestamp,Machine ID,Product ID,Cycle Time,Production Status,Defect Count,Temperature\n"
+        "2026-11-02 06:00:00,MC-001,PRD-001,50.0,Completed,0,42.0\n"
+        "2026-11-02 06:03:00,MC-002,PRD-001,-1.0,Rejected,-1,140.0\n"
+    ).encode("utf-8")
+
+    files = {"file": ("sample.csv", csv_content, "text/csv")}
+    r1 = client.post("/ingest", files=files)
+    assert r1.status_code == 200
+    assert r1.json()["metrics"]["total_records"] == 2
+
+    files_again = {"file": ("sample.csv", csv_content, "text/csv")}
+    r2 = client.post("/ingest", files=files_again)
+    assert r2.status_code == 200
+    assert r2.json()["metrics"] == r1.json()["metrics"]
+
+    latest = client.get("/runs/latest")
+    assert latest.status_code == 200
+    assert latest.json()["total_records"] == 2
+
+    errors = client.get("/records", params={"has_error": 1, "limit": 10})
+    assert errors.status_code == 200
+    assert errors.json()["total"] == 1
 
 
-@app.get("/records")
-def list_records(
-    run_id: str | None = Query(default=None),
-    has_error: int | None = Query(default=None, ge=0, le=1),
-    machine_id: str | None = Query(default=None),
-    limit: int = Query(default=50, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
-) -> dict[str, Any]:
-    conn = get_connection(DEFAULT_DB)
-    try:
-        target_run_id = run_id
-        if target_run_id is None:
-            latest = conn.execute(
-                "SELECT run_id FROM ingestion_runs ORDER BY created_at DESC LIMIT 1"
-            ).fetchone()
-            if latest is None:
-                raise HTTPException(status_code=404, detail="No ingestion runs found")
-            target_run_id = latest["run_id"]
+def test_ingest_rejects_non_csv(monkeypatch, tmp_path: Path):
+    _setup_temp_db(monkeypatch, tmp_path)
+    client = TestClient(api_module.app)
 
-        filters = ["run_id = ?"]
-        params: list[Any] = [target_run_id]
-
-        if has_error is not None:
-            filters.append("has_error = ?")
-            params.append(has_error)
-        if machine_id is not None:
-            filters.append("machine_id = ?")
-            params.append(machine_id)
-
-        where_sql = " AND ".join(filters)
-
-        total = conn.execute(
-            f"SELECT COUNT(*) AS cnt FROM clean_records WHERE {where_sql}",
-            params,
-        ).fetchone()["cnt"]
-
-        rows = conn.execute(
-            f"""
-            SELECT id, run_id, row_number, timestamp_raw, machine_id, product_id,
-                   cycle_time, production_status, defect_count, temperature,
-                   has_error, error_reasons_json
-            FROM clean_records
-            WHERE {where_sql}
-            ORDER BY row_number ASC
-            LIMIT ? OFFSET ?
-            """,
-            [*params, limit, offset],
-        ).fetchall()
-
-        return {
-            "run_id": target_run_id,
-            "total": total,
-            "limit": limit,
-            "offset": offset,
-            "items": [dict(r) for r in rows],
-        }
-    finally:
-        conn.close()
-
-
-@app.post("/ingest")
-async def post_ingest(file: UploadFile = File(...)) -> dict[str, Any]:
-    if not file.filename or not file.filename.lower().endswith(".csv"):
-        raise HTTPException(status_code=400, detail="Only .csv files are supported")
-
-    tmp_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=".csv") as tmp:
-            shutil.copyfileobj(file.file, tmp)
-            tmp_path = Path(tmp.name)
-
-        metrics = ingest_csv(tmp_path, DEFAULT_DB, DEFAULT_OUTPUT_JSON)
-        conn = get_connection(DEFAULT_DB)
-        try:
-            computed = compute_run_metrics(conn, metrics["run_id"])
-        finally:
-            conn.close()
-        return {"status": "ok", "metrics": computed}
-    finally:
-        await file.close()
-        if tmp_path is not None and tmp_path.exists():
-            tmp_path.unlink(missing_ok=True)
+    response = client.post(
+        "/ingest",
+        files={"file": ("notes.txt", b"hello", "text/plain")},
+    )
+    assert response.status_code == 400
