@@ -19,7 +19,7 @@ DEFAULT_DB = Path(os.getenv("APP_DB_PATH", "output/app.db"))
 DEFAULT_OUTPUT_JSON = Path(os.getenv("APP_OUTPUT_JSON", "output/results.json"))
 
 
-# ---------- Configuración ----------
+# --- Configuración ---------
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -38,10 +38,15 @@ app = FastAPI(
 )
 
 # CORS: permite que la página (en otra dirección) lea la API.
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET"])
+ALLOWED_ORIGINS = [
+    "https://mdi-page-adrian15d.onrender.com",
+    "http://localhost:5500",
+    "http://127.0.0.1:5500",
+]
+app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_methods=["GET"])
 
 
-# ---------- Función de apoyo ----------
+# ----- Función de apoyo ---------
 
 def find_latest_run(conn: sqlite3.Connection) -> sqlite3.Row:
     """Devuelve la carga más reciente. Si no hay ninguna, responde 404."""
@@ -60,7 +65,7 @@ def find_latest_run(conn: sqlite3.Connection) -> sqlite3.Row:
     return run
 
 
-# ---------- Endpoints ----------
+# ------- Endpoints ---------
 
 @app.get("/", include_in_schema=False)
 def root() -> RedirectResponse:
@@ -122,7 +127,7 @@ def list_records(
             run_id = find_latest_run(conn)["run_id"]
 
         # Se arma el WHERE según los filtros que lleguen.
-        # Los valores van aparte (?) para evitar inyección SQL.
+        # Los valores van aparte para evitar inyección SQL.
         where = "run_id = ?"
         params: list[Any] = [run_id]
         if has_error is not None:

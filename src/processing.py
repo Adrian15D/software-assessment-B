@@ -30,7 +30,7 @@ def to_float(value: Any) -> float | None:
         number = float(str(value).strip())
     except ValueError:
         return None
-    # float() acepta "nan" e "inf", que no sirven como medición.
+    # float() acepta "nan" e "inf", que no sirven como medicion.
     if not math.isfinite(number):
         return None
     return number

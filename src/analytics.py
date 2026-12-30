@@ -26,7 +26,7 @@ def calculate_metrics(records: list) -> dict:
         machine = record["machine_id"] or "UNKNOWN"
         count_by_machine[machine] = count_by_machine.get(machine, 0) + 1
 
-    # Se revisa que la lista no esté vacía para no dividir entre cero.
+    # Se revisa que la lista no este vacia para no dividir entre cero.
     average_cycle_time = None
     if cycle_times:
         average_cycle_time = round(sum(cycle_times) / len(cycle_times), 4)

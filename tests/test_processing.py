@@ -1,3 +1,7 @@
+"""Pruebas de la limpieza, las métricas y la carga de archivos.
+
+Cada prueba sigue tres pasos: preparar, ejecutar y comprobar (assert).
+"""
 from pathlib import Path
 import sqlite3
 
@@ -8,6 +12,8 @@ from src.processing import validate_and_clean_row
 
 
 def test_valid_row_has_no_errors():
+    """Una fila correcta no debe marcarse con error."""
+    # Preparar
     row = {
         "Timestamp": "2026-11-02 06:00:00",
         "Machine ID": "MC-001",
@@ -17,33 +23,45 @@ def test_valid_row_has_no_errors():
         "Defect Count": "0",
         "Temperature": "42.16",
     }
+
+    # Ejecutar
     cleaned = validate_and_clean_row(row, row_number=1)
+
+    # Comprobar
     assert cleaned["has_error"] == 0
-    assert cleaned["error_reasons_json"] == "[]"
+    assert cleaned["error_reasons_json"] == "[]"  # Lista de errores vacía
 
 
 def test_invalid_row_flags_errors():
+    """Una fila con varios problemas debe anotar cada uno."""
     row = {
         "Timestamp": "2026-11-04 18:30:00",
-        "Machine ID": "",
+        "Machine ID": "",            # Falta la maquina
         "Product ID": "PRD-001",
-        "Cycle Time": "-5.0",
+        "Cycle Time": "-5.0",        # Tiempo negativo
         "Production Status": "Rejected",
-        "Defect Count": "-1",
-        "Temperature": "145.0",
+        "Defect Count": "-1",        # Defectos negativos
+        "Temperature": "145.0",      # Fuera de rango (maximo 120)
     }
+
     cleaned = validate_and_clean_row(row, row_number=2)
+
     assert cleaned["has_error"] == 1
-    assert "missing_machine_id" in cleaned["error_reasons_json"]
-    assert "negative_cycle_time" in cleaned["error_reasons_json"]
-    assert "negative_defect_count" in cleaned["error_reasons_json"]
-    assert "temperature_out_of_range" in cleaned["error_reasons_json"]
-    assert "production_rejected" in cleaned["error_reasons_json"]
+    errors = cleaned["error_reasons_json"]
+    assert "missing_machine_id" in errors
+    assert "negative_cycle_time" in errors
+    assert "negative_defect_count" in errors
+    assert "temperature_out_of_range" in errors
+    assert "production_rejected" in errors
 
 
 def test_empty_run_metrics_no_division_by_zero():
+    """Sin registros, las métricas no deben fallar al dividir."""
+    # ":memory:" crea una base temporal que no se guarda en disco.
     conn = get_connection(":memory:")
+
     metrics = compute_run_metrics(conn, "run-empty")
+
     assert metrics["total_records"] == 0
     assert metrics["average_cycle_time"] is None
     assert metrics["error_rate_pct"] == 0.0
@@ -51,6 +69,8 @@ def test_empty_run_metrics_no_division_by_zero():
 
 
 def test_ingest_is_idempotent(tmp_path: Path):
+    """Cargar dos veces el mismo archivo no debe duplicar datos."""
+    # tmp_path es una carpeta temporal que crea pytest.
     csv_file = tmp_path / "sample.csv"
     csv_file.write_text(
         "Timestamp,Machine ID,Product ID,Cycle Time,Production Status,Defect Count,Temperature\n"
@@ -62,8 +82,10 @@ def test_ingest_is_idempotent(tmp_path: Path):
 
     first = ingest_csv(csv_file, db_file, out_file)
     second = ingest_csv(csv_file, db_file, out_file)
+
     assert first == second
 
+    # Contar directamente en la base: debe haber una sola carga y una sola fila.
     conn = sqlite3.connect(db_file)
     runs_count = conn.execute("SELECT COUNT(*) FROM ingestion_runs").fetchone()[0]
     records_count = conn.execute("SELECT COUNT(*) FROM clean_records").fetchone()[0]

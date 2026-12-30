@@ -94,7 +94,7 @@ def ingest_csv(csv_path: Path, db_path: Path, output_json: Path) -> dict:
     try:
         # "with conn" guarda todo junto; si algo falla, no guarda nada.
         with conn:
-            # 2. Si el archivo ya se había cargado, no se duplica.
+            # 2. Si el archivo ya se habia cargado, no se duplica.
             if not run_exists(conn, run_id):
                 # 3. Leer, limpiar y guardar.
                 raw_rows = read_csv(csv_path)
@@ -103,7 +103,7 @@ def ingest_csv(csv_path: Path, db_path: Path, output_json: Path) -> dict:
                     clean_rows.append(validate_and_clean_row(row, row_number))
                 save_run(conn, run_id, csv_path, digest, raw_rows, clean_rows)
 
-            # 4. Calcular las métricas y escribir el JSON.
+            # 4. Calcular las metricas y escribir el JSON.
             metrics = compute_run_metrics(conn, run_id)
             write_results_json(metrics, output_json)
     finally:
