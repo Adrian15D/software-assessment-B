@@ -108,7 +108,16 @@ def list_records(
         }
     finally:
         conn.close()
-
+        
+@app.get("/metrics")
+def get_metrics(run_id: str | None = None) -> dict[str, Any]:
+    if run_id is None:
+        run_id = get_latest_run()["run_id"]
+    conn = get_connection(DEFAULT_DB)
+    try:
+        return compute_run_metrics(conn, run_id)
+    finally:
+        conn.close()
 
 @app.post("/ingest")
 async def post_ingest(file: UploadFile = File(...)) -> dict[str, Any]:

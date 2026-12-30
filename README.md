@@ -75,8 +75,16 @@ La documentación interactiva queda disponible en <http://127.0.0.1:8000/docs>.
 | ------ | -------------- | ---------------------------------------------------------------------------------------------- |
 | `GET`  | `/health`      | Estado del servicio y conectividad a SQLite.                                                   |
 | `GET`  | `/runs/latest` | Última ejecución registrada y sus métricas.                                                    |
+| `GET`  | `/metrics`     | Las cinco métricas, incluido el conteo por máquina. Usa la última corrida o `run_id`.          |
 | `GET`  | `/records`     | Consulta paginada de `clean_records` (`run_id`, `has_error`, `machine_id`, `limit`, `offset`). |
 | `POST` | `/ingest`      | Carga de un archivo `.csv` (`multipart/form-data`) con reuso de `ingest_csv`.                  |
+
+Ejemplo de paginación en `/records` (`limit` máximo: 500). Se avanza sumando `limit` a `offset` hasta que `offset + limit >= total`:
+
+```text
+/records?limit=500&offset=0
+/records?limit=500&offset=500
+```
 
 ## Sample results
 
@@ -112,15 +120,16 @@ python -m pytest -v
 ```
 
 - **`tests/test_processing.py`:** validación de filas limpias y anómalas, cálculo de métricas en corridas vacías (sin división entre cero) e idempotencia del ETL.
-- **`tests/test_api.py`:** healthcheck, respuesta 404 sin corridas previas, ingesta idempotente vía `POST /ingest`, filtros en `/records` y rechazo 400 para archivos no `.csv` usando bases temporales.
+- **`tests/test_api.py`:** healthcheck, respuesta 404 sin corridas previas, ingesta idempotente vía `POST /ingest`, filtros en `/records`, métricas en `/metrics` y rechazo 400 para archivos no `.csv` usando bases temporales.
 
 ## Known limitations
 
 - **SQLite como motor único:** adecuado para lotes locales y evaluación, pero con menor concurrencia de escritura simultánea que PostgreSQL si se escala a múltiples workers en producción.
 - **Sin autenticación ni rate limiting en la API:** pensado para demostración local/técnica; no debe exponerse tal cual a internet sin controles de acceso.
 - **Acoplamiento de reglas de rechazo:** `Production Status == "Rejected"` se marca dentro de `has_error = 1`, por lo que separar el rechazo operativo de la corrupción de datos requiere ajustar `src/processing.py`.
+- **Sin validación de encabezados:** un `.csv` con columnas distintas se acepta, todas sus filas quedan con error y pasa a ser la última corrida.
 - **Subida síncrona en `POST /ingest`:** los archivos CSV muy grandes bloquearían la petición HTTP hasta terminar la validación y escritura.
 
 ## AI tools used and what you used each one for
 
-- **Asistente de IA (Gemini):** apoyo en el diseño de la estructura modular, redacción de borradores de pruebas (`pytest`), revisión de errores de ejecución (por ejemplo, `python-multipart` en FastAPI). Toda la lógica, resultados y pruebas fueron revisados y verificados en local antes de publicarse.
+- **Asistente de IA (claude):** apoyo en el diseño de la estructura modular, redacción de borradores de pruebas (`pytest`), revisión de errores de ejecución (por ejemplo, `python-multipart` en FastAPI). Toda la lógica, resultados y pruebas fueron revisados y verificados en local antes de publicarse.

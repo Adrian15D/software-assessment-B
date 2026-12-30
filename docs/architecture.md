@@ -13,7 +13,7 @@ src/main.py (SHA-256 -> run_id)
    └──► ingestion_runs   (resumen y métricas por corrida)
            │
            ├──► output/results.json (artefacto estático)
-           └──► src/api.py (FastAPI delgado: /health, /runs/latest, /records, /ingest)
+           └──► src/api.py (FastAPI delgado: /health, /runs/latest, /metrics, /records, /ingest)
 ```
 
 ## Idempotencia por hash SHA-256
