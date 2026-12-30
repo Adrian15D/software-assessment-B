@@ -19,7 +19,7 @@ DEFAULT_OUTPUT_JSON = Path(os.getenv("APP_OUTPUT_JSON", "output/results.json"))
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    # En hosting con disco efímero la base se reconstruye en cada arranque.
+
     seed = os.getenv("SEED_CSV")
     if seed:
         ingest_csv(Path(seed), DEFAULT_DB, DEFAULT_OUTPUT_JSON)
@@ -31,7 +31,7 @@ app = FastAPI(
     version="0.2.0",
     lifespan=lifespan,
 )
-# Solo lectura desde el navegador: la página pública consume los GET.
+
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET"])
 
 
